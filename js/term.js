@@ -15,6 +15,7 @@
 
 const TERM_HIST_KEY = 'bandit_termhist_v1';
 const TERM_CLEAR_SENTINEL = '\x1b[CLEAR]';
+const TERM_RESET_SENTINEL = '\x1b[RESET]';
 const TERM_EXIT_SENTINEL = '\x1b[EXIT]';
 const TERM_TYPE_DELAY_MS = 16;
 
@@ -24,7 +25,10 @@ class Terminal {
     this.level = level;
     this.opts = opts || {};
 
-    this.shell = new Shell(vfsForLevel(level.from));
+    this.shell = new Shell(this.opts.fs ? this.opts.fs : vfsForLevel(level.from));
+    this.lastOutput = '';
+    this._activeBlock = null;
+    this._activeBlockBody = null;
 
     this.mode = 'shell'; // 'boot' | 'shell' | 'password'
     this.line = '';
@@ -170,6 +174,7 @@ class Terminal {
         const r = this.cursorEl.getBoundingClientRect();
         FX.keystroke(r.left, r.top + r.height / 2);
       }
+      if (window.FX && FX.sound) FX.sound('key');
     } catch (e) { /* cosmetic only */ }
   }
 
@@ -242,7 +247,15 @@ class Terminal {
     const div = document.createElement('div');
     div.className = 'term-line' + (cls ? ' ' + cls : '');
     div.textContent = text;
-    this.scrollEl.appendChild(div);
+    if (this._activeBlockBody) {
+      this._activeBlockBody.appendChild(div);
+      if (this._activeBlock) {
+        this._activeBlock._outLines.push(text);
+        if (this._activeBlock._copyBtn) this._activeBlock._copyBtn.style.display = '';
+      }
+    } else {
+      this.scrollEl.appendChild(div);
+    }
     this._scrollToBottom();
   }
 
@@ -251,6 +264,8 @@ class Terminal {
   }
 
   clearScrollback() {
+    this._activeBlock = null;
+    this._activeBlockBody = null;
     if (this.scrollEl) this.scrollEl.innerHTML = '';
   }
 
@@ -323,8 +338,75 @@ class Terminal {
   }
 
   /* ------------------------------------------------------------------
-   * Command submission (normal shell mode).
+   * Command submission (Warp-style command blocks).
    * ------------------------------------------------------------------ */
+  _startBlock(raw) {
+    if (!this.scrollEl) return null;
+    const block = document.createElement('div');
+    block.className = 'term-block';
+    block._outLines = [];
+
+    const head = document.createElement('div');
+    head.className = 'term-block-head';
+
+    const cmdWrap = document.createElement('div');
+    cmdWrap.className = 'term-block-cmd';
+    const p = document.createElement('span');
+    p.className = 'term-prompt';
+    p.textContent = this._currentPromptText();
+    cmdWrap.appendChild(p);
+    cmdWrap.appendChild(document.createTextNode(raw));
+    head.appendChild(cmdWrap);
+
+    if (raw && raw.trim()) {
+      const acts = document.createElement('div');
+      acts.className = 'term-block-acts';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'tb-act';
+      copyBtn.textContent = 'copy';
+      copyBtn.style.display = 'none';
+      copyBtn.onclick = (e) => {
+        e.stopPropagation();
+        const txt = block._outLines.join('\n').trim();
+        if (!txt) return;
+        if (typeof copyText === 'function') copyText(txt, copyBtn, 'copy');
+        else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+      };
+      block._copyBtn = copyBtn;
+
+      const rerunBtn = document.createElement('button');
+      rerunBtn.type = 'button';
+      rerunBtn.className = 'tb-act';
+      rerunBtn.textContent = 're-run';
+      rerunBtn.onclick = (e) => {
+        e.stopPropagation();
+        this.insertCommand(raw, true);
+      };
+
+      acts.appendChild(copyBtn);
+      acts.appendChild(rerunBtn);
+      head.appendChild(acts);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'term-block-body';
+
+    block.appendChild(head);
+    block.appendChild(body);
+    this.scrollEl.appendChild(block);
+    this._activeBlock = block;
+    this._activeBlockBody = body;
+    this._scrollToBottom();
+    return block;
+  }
+
+  _endBlock() {
+    this._activeBlock = null;
+    this._activeBlockBody = null;
+  }
+
   _echoPromptLine(raw) {
     if (!this.scrollEl) return;
     const div = document.createElement('div');
@@ -334,20 +416,26 @@ class Terminal {
     p.textContent = this._currentPromptText();
     div.appendChild(p);
     div.appendChild(document.createTextNode(raw));
-    this.scrollEl.appendChild(div);
+    if (this._activeBlockBody) this._activeBlockBody.appendChild(div);
+    else this.scrollEl.appendChild(div);
     this._scrollToBottom();
   }
 
   _submitLine() {
     const raw = this.inputEl.value;
-    this._echoPromptLine(raw);
     this.inputEl.value = '';
     this.line = '';
 
-    if (raw.trim() !== '') {
-      this.history.push(raw);
-      this._persistHistory();
+    if (raw.trim() === '') {
+      this._endBlock();
+      this._echoPromptLine('');
+      this._renderInputLine();
+      return;
     }
+
+    const block = this._startBlock(raw);
+    this.history.push(raw);
+    this._persistHistory();
     this.histPos = this.history.length;
     this._draft = '';
 
@@ -359,31 +447,90 @@ class Terminal {
     }
 
     const result = this.shell.run(raw);
-    this._processResult(result);
+    if (block && (result.code !== 0 || result.stderr)) block.classList.add('is-err');
+    this._processResult(result, () => this._endBlock());
     this._renderInputLine();
   }
 
-  _processResult(result) {
+  _processResult(result, onDone) {
     let out = result.stdout || '';
     let didClear = false;
+    let didReset = false;
     let didExit = false;
     if (out.indexOf(TERM_CLEAR_SENTINEL) !== -1) {
       didClear = true;
       out = out.split(TERM_CLEAR_SENTINEL).join('');
     }
+    if (out.indexOf(TERM_RESET_SENTINEL) !== -1) {
+      didReset = true;
+      out = out.split(TERM_RESET_SENTINEL).join('');
+    }
     if (out.indexOf(TERM_EXIT_SENTINEL) !== -1) {
       didExit = true;
       out = out.split(TERM_EXIT_SENTINEL).join('');
     }
+    if (out.trim()) this.lastOutput = out.trim();
 
     const finish = () => {
+      if (didReset) {
+        this.resetFS();
+        if (onDone) onDone();
+        return;
+      }
       if (didClear) this.clearScrollback();
       if (didExit) this._appendLine('logout');
-      if (result.stderr) this._emit(result.stderr, null, 'term-err');
+      if (result.stderr) {
+        try { if (window.FX && FX.sound) FX.sound('err'); } catch (e) {}
+        this._emit(result.stderr, onDone, 'term-err');
+        return;
+      }
+      if (onDone) onDone();
     };
 
     if (out) this._emit(out, finish);
     else finish();
+  }
+
+  resetFS() {
+    if (this._destroyed) return;
+    this.clearScrollback();
+    const fresh = typeof this.opts.resetFactory === 'function'
+      ? this.opts.resetFactory()
+      : vfsForLevel(this.level.from);
+    this.shell = new Shell(fresh);
+    this.mode = 'shell';
+    this.sshTarget = null;
+    this.sshHost = null;
+    this.sshAttempts = 0;
+    this._appendLine('Filesystem snapshot restored for bandit' + this.level.from + '.', 'term-ok');
+    this._renderInputLine();
+    this.focus();
+  }
+
+  insertCommand(cmd, autoRun) {
+    if (this._destroyed || !this.inputEl) return;
+    if (this._typingActive) this._skipTyping = true;
+    this.mode = 'shell';
+    // If multi-line, join with ` && ` or run line by line
+    const lines = String(cmd || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return;
+    if (autoRun) {
+      lines.forEach((line) => {
+        this.inputEl.value = line;
+        this.line = line;
+        this._submitLine();
+      });
+    } else {
+      const joined = lines.join(' && ');
+      this.inputEl.value = joined;
+      this.line = joined;
+      this._renderInputLine();
+    }
+    this.focus();
+  }
+
+  getLastOutput() {
+    return this.lastOutput || '';
   }
 
   /* ------------------------------------------------------------------
@@ -566,7 +713,8 @@ class Terminal {
     p.className = 'term-prompt';
     p.textContent = this._currentPromptText();
     div.appendChild(p);
-    this.scrollEl.appendChild(div);
+    if (this._activeBlockBody) this._activeBlockBody.appendChild(div);
+    else this.scrollEl.appendChild(div);
     this._scrollToBottom();
   }
 
@@ -578,32 +726,34 @@ class Terminal {
     this.sshAttempts++;
 
     const target = this.sshTarget;
-    if (target === this.level.to && pw === FAKE_PW[this.level.to]) {
+    const expected = this.opts.expectedPw !== undefined ? this.opts.expectedPw : FAKE_PW[this.level.to];
+    if (target === this.level.to && pw === expected) {
+      if (this._activeBlock) {
+        this._activeBlock.classList.remove('is-err');
+        this._activeBlock.classList.add('is-ok');
+      }
       this.mode = 'shell';
       this.sshTarget = null;
       this.sshAttempts = 0;
-      // Fire onCapture immediately (progress/sidebar can update right away),
-      // but only fire onCaptureComplete once the motd has fully finished
-      // typing — callers must not tear down/replace this terminal before
-      // that, or the success banner gets truncated mid-animation.
+      try { if (window.FX && FX.sound) FX.sound('capture'); } catch (e) {}
       if (typeof this.opts.onCapture === 'function') this.opts.onCapture(target);
-      // NOTE: when typed animation is off (reduced-motion / opts.typed false), _emit
-      // runs its callback SYNCHRONOUSLY — so onCaptureComplete (and any advanceTo it
-      // triggers) fires same-tick, BEFORE the trailing this._renderInputLine() at the
-      // bottom of this method. Harmless today (that final render just re-paints the
-      // already-advanced prompt), but don't add logic here that assumes the motd/advance
-      // has NOT happened yet by the time we reach the end of _submitPassword.
       this._printSSHSuccess(() => {
+        this._endBlock();
         if (!this._destroyed && typeof this.opts.onCaptureComplete === 'function') {
           this.opts.onCaptureComplete(target);
         }
       });
     } else if (this.sshAttempts >= 3) {
+      if (this._activeBlock) this._activeBlock.classList.add('is-err');
+      try { if (window.FX && FX.sound) FX.sound('err'); } catch (e) {}
       this._appendLine('Too many authentication failures.', 'term-err');
+      this._endBlock();
       this.mode = 'shell';
       this.sshTarget = null;
       this.sshAttempts = 0;
     } else {
+      if (this._activeBlock) this._activeBlock.classList.add('is-err');
+      try { if (window.FX && FX.sound) FX.sound('err'); } catch (e) {}
       this._appendLine('Permission denied, please try again.', 'term-err');
     }
     this._renderInputLine();

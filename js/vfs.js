@@ -456,10 +456,239 @@ function vfsForLevel(n) {
   return { cwd: home, home: home, user: user, tree: tree };
 }
 
+/* ---------------------------------------------------------------------
+ * Randomized hands-on drill generator (levels 0-12).
+ * Each call produces a fresh 32-char flag and randomized trap filenames,
+ * directories, or keywords so active-recall terminal drills can't be
+ * solved from memorized answers.
+ * ------------------------------------------------------------------- */
+function randFlag() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  for (let i = 0; i < 32; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function vfsForDrill(levelNum) {
+  const n = (levelNum >= 0 && levelNum <= 12) ? levelNum : Math.floor(Math.random() * 13);
+  const flag = randFlag();
+  const user = 'bandit' + n;
+  const home = '/home/' + user;
+  const tree = dir({
+    home: dir({}, { mode: 0o755 }),
+    tmp: dir({}, { mode: 0o777 }),
+    var: dir({ lib: dir({ dpkg: dir({ info: dir({}) }) }), cache: dir({ apt: dir({}) }) }),
+    etc: dir({ passwd: file('root:x:0:0:root:/root:/bin/bash\n' + user + ':x:11000:11000::' + home + ':/bin/bash\n') }),
+  });
+
+  let prompt = '';
+  let hint = '';
+
+  switch (n) {
+    case 0: {
+      const names = ['readme', 'notes.txt', 'welcome', 'flag.txt'];
+      const fname = names[Math.floor(Math.random() * names.length)];
+      tree.entries.home.entries[user] = dir(
+        { [fname]: file('The flag is ' + flag + '\n', { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Find and read the file in your home directory to capture the flag.';
+      hint = 'Run `ls` to see the filename, then `cat <file>`.';
+      break;
+    }
+    case 1: {
+      tree.entries.home.entries[user] = dir(
+        { '-': file(flag + '\n', { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'The flag is inside a file literally named `-` in your home directory.';
+      hint = 'Prefix with `./` so `cat` treats `-` as a path, not stdin.';
+      break;
+    }
+    case 2: {
+      const spaced = ['spaces in this filename', 'flag with spaces.txt', 'read me please'][Math.floor(Math.random() * 3)];
+      tree.entries.home.entries[user] = dir(
+        { [spaced]: file(flag + '\n', { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Read the file whose name contains spaces in your home directory.';
+      hint = 'Quote the filename or escape spaces with backslashes.';
+      break;
+    }
+    case 3: {
+      const dotNames = ['...Hiding-From-You', '.hidden-flag', '..secret', '.dotfile'];
+      const dname = dotNames[Math.floor(Math.random() * dotNames.length)];
+      tree.entries.home.entries[user] = dir(
+        { inhere: dir({ [dname]: file(flag + '\n', { owner: user, group: user }) }, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'The flag is stored in a hidden dotfile inside `inhere/`.';
+      hint = 'Use `ls -a inhere/` to reveal hidden files.';
+      break;
+    }
+    case 4: {
+      const winner = Math.floor(Math.random() * 10);
+      const entries = {};
+      for (let i = 0; i < 10; i++) {
+        const nm = '-file0' + i;
+        entries[nm] = i === winner
+          ? file(flag + '\n', { owner: user, group: user })
+          : file(binaryBlob(400 + i + winner * 17, 33), { owner: user, group: user });
+      }
+      tree.entries.home.entries[user] = dir(
+        { inhere: dir(entries, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Only one of the `-file00`..`-file09` files in `inhere/` is human-readable ASCII text.';
+      hint = 'Inspect all of them at once with `file ./inhere/-file*`.';
+      break;
+    }
+    case 5: {
+      const winDir = Math.floor(Math.random() * 10);
+      const winFile = Math.floor(Math.random() * 5);
+      const subdirs = {};
+      for (let d = 0; d < 10; d++) {
+        const dName = 'maybehere0' + d;
+        const files = {};
+        for (let f = 0; f < 5; f++) {
+          const fName = '-file' + f;
+          if (d === winDir && f === winFile) {
+            const padLen = 1033 - (flag.length + 1);
+            files[fName] = file(flag + '\n' + ' '.repeat(padLen), { owner: user, group: user, mode: 0o644, size: 1033 });
+          } else {
+            const mode = (d + f) % 3 === 0 ? 0o755 : 0o644;
+            const sz = mode === 0o755 ? 1033 : 420 + (d * 31 + f * 19);
+            files[fName] = file('decoy ' + d + '-' + f + '\n', { owner: user, group: user, mode: mode, size: sz });
+          }
+        }
+        subdirs[dName] = dir(files, { owner: user, group: user });
+      }
+      tree.entries.home.entries[user] = dir(
+        { inhere: dir(subdirs, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Find the file under `inhere/` that is human-readable, exactly 1033 bytes, and NOT executable.';
+      hint = '`find inhere -type f -size 1033c ! -executable -readable`';
+      break;
+    }
+    case 6: {
+      const spots = [
+        ['var', 'lib', 'dpkg', 'info', 'bandit7.password'],
+        ['var', 'cache', 'apt', 'bandit7.flag'],
+      ];
+      const pick = spots[Math.floor(Math.random() * spots.length)];
+      let cur = tree;
+      for (let i = 0; i < pick.length - 1; i++) cur = cur.entries[pick[i]];
+      cur.entries[pick[pick.length - 1]] = file(flag + '\n', { owner: 'bandit7', group: 'bandit6', mode: 0o644, size: 33 });
+      tree.entries.etc.entries['shadow'] = file('root:*:19000:0:99999:7:::\n', { owner: 'root', group: 'shadow', mode: 0o640 });
+      tree.entries.home.entries[user] = dir({}, { mode: 0o755, owner: user, group: user });
+      prompt = 'Find the 33-byte file anywhere on `/` owned by user `bandit7` and group `bandit6`.';
+      hint = '`find / -user bandit7 -group bandit6 -size 33c 2>/dev/null`';
+      break;
+    }
+    case 7: {
+      const keywords = ['millionth', 'obsidian', 'zenith', 'cobalt', 'cipher'];
+      const kw = keywords[Math.floor(Math.random() * keywords.length)];
+      const lines = [];
+      for (let i = 0; i < 80; i++) lines.push('word' + i + '\t' + randToken(32));
+      const pos = Math.floor(Math.random() * lines.length);
+      lines.splice(pos, 0, kw + '\t' + flag);
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(lines.join('\n') + '\n', { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'The flag is in `data.txt` next to the word `' + kw + '`.';
+      hint = '`grep ' + kw + ' data.txt` (try piping to `cut -f2` too!).';
+      break;
+    }
+    case 8: {
+      const lines = [];
+      for (let i = 0; i < 15; i++) {
+        const tok = randToken(24);
+        const reps = 8 + Math.floor(Math.random() * 6);
+        for (let k = 0; k < reps; k++) lines.push(tok);
+      }
+      lines.push(flag);
+      for (let i = lines.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = lines[i]; lines[i] = lines[j]; lines[j] = t;
+      }
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(lines.join('\n') + '\n', { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Find the ONLY line in `data.txt` that appears exactly once.';
+      hint = '`sort data.txt | uniq -u`';
+      break;
+    }
+    case 9: {
+      const marker = '='.repeat(6) + flag;
+      const content = junkBytes(260, 77 + Math.floor(Math.random() * 900)) + marker + junkBytes(260, 333);
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(content, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = '`data.txt` is binary; extract the human-readable string preceded by several `=` signs.';
+      hint = '`strings data.txt | grep "===="`';
+      break;
+    }
+    case 10: {
+      const content = b64encode('The flag is ' + flag + '\n');
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(content, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = '`data.txt` contains Base64-encoded data. Decode it to reveal the flag.';
+      hint = '`base64 -d data.txt` (or `base64 -d < data.txt`).';
+      break;
+    }
+    case 11: {
+      const content = rot13('The flag is ' + flag + '\n');
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(content, { owner: user, group: user }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = '`data.txt` is ROT13-shifted. Translate the letters back to reveal the flag.';
+      hint = "`cat data.txt | tr 'A-Za-z' 'N-ZA-Mn-za-m'`";
+      break;
+    }
+    case 12: {
+      const finalLine = 'The flag is ' + flag + '\n';
+      const magic = [0x1f, 0x8b, 0x08, 0x00];
+      const filler = [];
+      for (let i = 0; i < 44; i++) filler.push((flag.charCodeAt(i % flag.length) + i * 11) % 256);
+      const hexdump = formatHexDump(magic.concat(filler));
+      // Shorter 3-layer onion for fast timed drills: hex -> gzip -> bzip2 -> tar -> ascii
+      const layers = [
+        { step: 1, encoding: 'gzip' },
+        { step: 2, encoding: 'bzip2' },
+        { step: 3, encoding: 'tar' },
+        { step: 4, encoding: 'ascii', content: finalLine },
+      ];
+      tree.entries.home.entries[user] = dir(
+        { 'data.txt': file(hexdump, { owner: user, group: user, encoding: 'hex', layers: layers }) },
+        { mode: 0o755, owner: user, group: user }
+      );
+      prompt = 'Peel the 3-layer compressed hexdump (`data.txt`) in `/tmp` until you reach ASCII text.';
+      hint = '`xxd -r data.txt > /tmp/d`, then use `file` + `gunzip` / `bunzip2` / `tar xf`.';
+      break;
+    }
+  }
+
+  return {
+    level: n,
+    flag: flag,
+    prompt: prompt,
+    hint: hint,
+    fs: { cwd: home, home: home, user: user, tree: tree },
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     FAKE_PW,
     vfsForLevel,
+    vfsForDrill,
     resolvePath,
     nodeAt,
     parentAndName,

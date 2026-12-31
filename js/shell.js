@@ -10,7 +10,7 @@ const V = (typeof require !== 'undefined') ? require('./vfs.js') : window;
  * Longest-match-first order matters: scan '2>/dev/null', '>>', '&&'
  * before the single-char '>' and '|'.
  * ------------------------------------------------------------------- */
-const OPERATORS = ['2>/dev/null', '>>', '&&', '>', '|'];
+const OPERATORS = ['2>/dev/null', '>>', '&&', '>', '<', '|', ';'];
 
 /* ---------------------------------------------------------------------
  * _tokenizeRaw(line): character-scan state machine.
@@ -216,14 +216,17 @@ class Shell {
       head: (a, s) => this._head(a, s),
       tail: (a, s) => this._tail(a, s),
       wc: (a, s) => this._wc(a, s),
+      cut: (a, s) => this._cut(a, s),
       mkdir: (a) => this._mkdir(a),
       cp: (a) => this._cp(a),
       mv: (a) => this._mv(a),
       echo: (a) => this._echo(a),
       whoami: () => this._whoami(),
       hostname: () => this._hostname(),
+      help: () => this._help(),
+      man: (a) => this._man(a),
       clear: () => ({ stdout: '\x1b[CLEAR]', stderr: '', code: 0 }),
-      reset: () => ({ stdout: '\x1b[CLEAR]', stderr: '', code: 0 }),
+      reset: () => ({ stdout: '\x1b[RESET]', stderr: '', code: 0 }),
       exit: () => ({ stdout: '\x1b[EXIT]', stderr: '', code: 0 }),
     };
   }
@@ -232,21 +235,36 @@ class Shell {
    * Execution entry points (Task 5).
    * ------------------------------------------------------------------- */
 
-  // run(line): parse -> execute each && sequence -> thread pipes -> apply
-  // the final command's redirect -> accumulate. Short-circuits on the
-  // first sequence whose final exit code is non-zero.
+  // run(line): parse -> execute each ; / && sequence -> thread pipes -> apply
+  // input/output redirects -> accumulate. '&&' skips when prior exit code is
+  // non-zero; ';' runs unconditionally.
   run(line) {
     const sequences = this.parse(line);
     let stdout = '';
     let stderr = '';
     let code = 0;
 
-    for (const seq of sequences) {
-      const pipeline = seq.pipeline;
+    for (let sIdx = 0; sIdx < sequences.length; sIdx++) {
+      const seq = sequences[sIdx];
+      if (sIdx > 0 && seq.cond === '&&' && code !== 0) continue;
+
+      const pipeline = seq.pipeline.filter((c) => c.argv.length > 0);
+      if (pipeline.length === 0) continue;
+
       let stdin = '';
       let result = { stdout: '', stderr: '', code: 0 };
 
       for (const cmd of pipeline) {
+        if (cmd.inputPath) {
+          const inRes = this._readInputRedirect(cmd.inputPath);
+          if (inRes.err) {
+            result = { stdout: '', stderr: cmd.stderrToNull ? '' : inRes.err, code: 1 };
+            stdin = '';
+            stderr += result.stderr;
+            continue;
+          }
+          stdin = inRes.content;
+        }
         result = this.exec1(cmd, stdin);
         stdin = result.stdout;
         // In real bash each stage writes its own stderr to the terminal's
@@ -265,10 +283,17 @@ class Shell {
 
       // Exit code is the LAST stage's code (bash semantics, no pipefail).
       code = result.code;
-      if (code !== 0) break;
     }
 
     return { stdout, stderr, code };
+  }
+
+  _readInputRedirect(path) {
+    const node = V.nodeAt(this.fs, path);
+    if (!node) return { err: 'bash: ' + path + ': No such file or directory\n' };
+    if (node.type === 'dir') return { err: 'bash: ' + path + ': Is a directory\n' };
+    if (!this._isReadable(node)) return { err: 'bash: ' + path + ': Permission denied\n' };
+    return { content: node.content };
   }
 
   // exec1(cmd, stdin): dispatch a single parsed command through the
@@ -895,6 +920,136 @@ class Shell {
     return { stdout: lineCount + ' ' + byteCount + suffix + '\n', stderr: '', code: 0 };
   }
 
+  _cut(args, stdin) {
+    let delim = '\t';
+    let fieldSpec = null;
+    const files = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '-d' && i + 1 < args.length) { delim = args[++i]; }
+      else if (a.startsWith('-d') && a.length > 2) { delim = a.slice(2); }
+      else if (a === '-f' && i + 1 < args.length) { fieldSpec = args[++i]; }
+      else if (a.startsWith('-f') && a.length > 2) { fieldSpec = a.slice(2); }
+      else { files.push(a); }
+    }
+    if (!fieldSpec) {
+      return { stdout: '', stderr: 'cut: you must specify a list of fields (-f)\n', code: 1 };
+    }
+    const indices = new Set();
+    for (const part of fieldSpec.split(',')) {
+      const m = /^(\d+)-(\d+)$/.exec(part);
+      if (m) {
+        const start = parseInt(m[1], 10), end = parseInt(m[2], 10);
+        for (let k = start; k <= end; k++) if (k >= 1) indices.add(k - 1);
+      } else {
+        const n = parseInt(part, 10);
+        if (!isNaN(n) && n >= 1) indices.add(n - 1);
+      }
+    }
+    const sortedIdx = Array.from(indices).sort((a, b) => a - b);
+
+    let text = '';
+    if (files.length) {
+      const node = V.nodeAt(this.fs, files[0]);
+      if (!node) return { stdout: '', stderr: 'cut: ' + files[0] + ': No such file or directory\n', code: 1 };
+      if (node.type === 'dir') return { stdout: '', stderr: 'cut: ' + files[0] + ': Is a directory\n', code: 1 };
+      if (!this._isReadable(node)) return { stdout: '', stderr: 'cut: ' + files[0] + ': Permission denied\n', code: 1 };
+      text = node.content;
+    } else {
+      text = stdin;
+    }
+
+    const lines = text.split('\n');
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    const out = lines.map((line) => {
+      if (line.indexOf(delim) === -1) return line;
+      const parts = line.split(delim);
+      return sortedIdx.map((idx) => (idx < parts.length ? parts[idx] : '')).join(delim);
+    });
+    return { stdout: out.length ? out.join('\n') + '\n' : '', stderr: '', code: 0 };
+  }
+
+  _help() {
+    const out = [
+      'OTW Workbench shell — built-in commands:',
+      '  navigation : ls (-l -a -h), cd, pwd, find, file',
+      '  reading    : cat, head, tail, wc, strings, grep (-i -v)',
+      '  transforms : sort (-n -r), uniq (-u -c -d), cut (-d -f), tr, base64 (-d)',
+      '  archives   : xxd (-r), gzip/gunzip, bzip2/bunzip2, tar (xf/tf)',
+      '  files      : mkdir (-p), cp, mv, echo',
+      '  session    : ssh bandit<N>@localhost, man <cmd>, reset, clear, whoami, exit',
+      '',
+      'Operators: | (pipe)  > / >> (write/append)  < (stdin)  2>/dev/null  &&  ;',
+      'Tip: run `man <cmd>` for flags, or `reset` to restore a fresh level filesystem.',
+    ];
+    return { stdout: out.join('\n') + '\n', stderr: '', code: 0 };
+  }
+
+  _man(args) {
+    if (!args.length) {
+      return { stdout: '', stderr: 'What manual page do you want?\nFor example, try \'man find\'.\n', code: 1 };
+    }
+    const q = args[0].toLowerCase();
+    const builtins = {
+      ls: { desc: 'List directory contents.', flags: [['-a', 'include hidden dotfiles'], ['-l', 'long format with perms, owner, size'], ['-h', 'human-readable sizes']] },
+      cd: { desc: 'Change the current working directory (defaults to home).', flags: [['..', 'move up to parent directory'], ['~', 'home directory']] },
+      pwd: { desc: 'Print the absolute path of the current working directory.', flags: [] },
+      cat: { desc: 'Print file contents (or stdin) to standard output.', flags: [['./-', 'read a file literally named "-"']] },
+      file: { desc: 'Determine file type from content / magic bytes.', flags: [] },
+      find: { desc: 'Recursively search for files matching criteria.', flags: [['-type f|d', 'regular file or directory'], ['-name PAT', 'filename glob match'], ['-size Nc', 'exact size in bytes'], ['-user U / -group G', 'match owner/group'], ['-readable / -executable', 'permission checks'], ['!', 'negate next predicate']] },
+      grep: { desc: 'Print lines matching a pattern.', flags: [['-i', 'case-insensitive match'], ['-v', 'invert match (exclude matching lines)']] },
+      sort: { desc: 'Sort lines of text.', flags: [['-n', 'numeric sort'], ['-r', 'reverse order']] },
+      uniq: { desc: 'Filter adjacent matching lines (usually after sort).', flags: [['-u', 'only unique (non-repeated) lines'], ['-c', 'prefix with occurrence count'], ['-d', 'only duplicate lines']] },
+      cut: { desc: 'Extract selected fields from each line.', flags: [['-d DELIM', 'field delimiter (default tab)'], ['-f LIST', 'fields to print, e.g. -f2 or -f1,3 or -f2-4']] },
+      strings: { desc: 'Print sequences of printable characters in binary files.', flags: [] },
+      base64: { desc: 'Encode or decode Base64 data.', flags: [['-d', 'decode Base64 back to text']] },
+      tr: { desc: 'Translate or delete characters from stdin.', flags: [["'A-Za-z' 'N-ZA-Mn-za-m'", 'ROT13 character substitution'], ['-d SET', 'delete characters in SET']] },
+      xxd: { desc: 'Make a hexdump or reverse one back to binary.', flags: [['-r', 'reverse hexdump into binary']] },
+      gzip: { desc: 'Compress or decompress .gz files.', flags: [['-d', 'decompress (same as gunzip)']] },
+      gunzip: { desc: 'Decompress .gz files.', flags: [] },
+      bzip2: { desc: 'Compress or decompress .bz2 files.', flags: [['-d', 'decompress (same as bunzip2)']] },
+      bunzip2: { desc: 'Decompress .bz2 files.', flags: [] },
+      tar: { desc: 'List or extract tar archives.', flags: [['tf FILE', 'list archive members'], ['xf FILE', 'extract archive']] },
+      head: { desc: 'Output the first lines of a file or stdin.', flags: [['-n N', 'print first N lines (default 10)']] },
+      tail: { desc: 'Output the last lines of a file or stdin.', flags: [['-n N', 'print last N lines (default 10)']] },
+      wc: { desc: 'Count lines and bytes.', flags: [['-l', 'line count only'], ['-c', 'byte count only']] },
+      mkdir: { desc: 'Create directories.', flags: [['-p', 'create parent directories as needed']] },
+      cp: { desc: 'Copy a file or directory.', flags: [] },
+      mv: { desc: 'Move or rename a file or directory.', flags: [] },
+      echo: { desc: 'Print arguments to standard output.', flags: [] },
+      ssh: { desc: 'Connect to the next Bandit level with the captured password.', flags: [['banditN@localhost', 'advance to level N in this terminal'], ['-p 2220', 'real OverTheWire port (accepted here too)']] },
+      reset: { desc: 'Clear scrollback and restore a fresh filesystem snapshot for this level.', flags: [] },
+      clear: { desc: 'Clear terminal scrollback (keeps filesystem changes).', flags: [] },
+      help: { desc: 'List available commands and shell operators.', flags: [] },
+      man: { desc: 'Show concise usage and flags for a command.', flags: [] },
+    };
+
+    // Pull enriched info from browser TOOLS global when available.
+    let toolMatch = null;
+    try {
+      if (typeof TOOLS !== 'undefined' && Array.isArray(TOOLS)) {
+        toolMatch = TOOLS.find((t) => t.name.toLowerCase() === q || t.q === q || (t.re && t.re.test(q)));
+      }
+    } catch (e) {}
+
+    const b = builtins[q];
+    if (!b && !toolMatch) {
+      return { stdout: '', stderr: 'No manual entry for ' + args[0] + '\n', code: 1 };
+    }
+    const clean = (s) => String(s || '').replace(/<[^>]+>/g, '').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+    const desc = b ? b.desc : clean(toolMatch.desc);
+    const flags = (b && b.flags.length) ? b.flags : (toolMatch && toolMatch.flags ? toolMatch.flags : []);
+    const lines = [q.toUpperCase() + '(1) — OTW Workbench Manual', '', 'DESCRIPTION', '  ' + desc];
+    if (flags.length) {
+      lines.push('', 'OPTIONS');
+      flags.forEach((f) => lines.push('  ' + f[0].padEnd(22) + clean(f[1])));
+    }
+    if (toolMatch && toolMatch.real) {
+      lines.push('', 'IN THE FIELD', '  ' + clean(toolMatch.real));
+    }
+    return { stdout: lines.join('\n') + '\n', stderr: '', code: 0 };
+  }
+
   _mkdir(args) {
     const { flags, rest } = _splitFlags(args);
     let err = '';
@@ -1020,16 +1175,20 @@ class Shell {
   parse(line) {
     const { tokens, quoted } = this._tokenizeWithQuotes(line);
     // NOTE: globs are expanded across the WHOLE token stream before splitting
-    // on |/&&/redirects. A multi-match glob used as a redirect target (e.g.
-    // `ls > out*.txt` matching several files) therefore splices the extra
-    // filenames into the command's argv rather than raising bash's "ambiguous
-    // redirect". Task 5 (execution) owns resolving that; do not change here.
+    // on ;/&&/|/redirects.
     const expanded = this.expandGlobs(tokens, quoted);
 
-    const sequences = _splitOn(expanded, '&&').map((seqTokens) => {
-      const pipeline = _splitOn(seqTokens, '|').map((cmdTokens) => _parseCommand(cmdTokens));
-      return { pipeline };
-    });
+    const sequences = [];
+    const semiGroups = _splitOn(expanded, ';');
+    for (const semiTokens of semiGroups) {
+      if (semiTokens.length === 0) continue;
+      const andGroups = _splitOn(semiTokens, '&&');
+      andGroups.forEach((seqTokens, idx) => {
+        if (seqTokens.length === 0) return;
+        const pipeline = _splitOn(seqTokens, '|').map((cmdTokens) => _parseCommand(cmdTokens));
+        sequences.push({ pipeline, cond: idx === 0 ? ';' : '&&' });
+      });
+    }
 
     return sequences;
   }
@@ -1047,6 +1206,7 @@ function _splitOn(tokens, sep) {
 function _parseCommand(tokens) {
   const argv = [];
   const redirect = { op: null, path: null };
+  let inputPath = null;
   let stderrToNull = false;
 
   for (let i = 0; i < tokens.length; i++) {
@@ -1057,12 +1217,15 @@ function _parseCommand(tokens) {
       redirect.op = tok;
       i++;
       redirect.path = tokens[i] !== undefined ? tokens[i] : null;
+    } else if (tok === '<') {
+      i++;
+      inputPath = tokens[i] !== undefined ? tokens[i] : null;
     } else {
       argv.push(tok);
     }
   }
 
-  return { argv, redirect, stderrToNull };
+  return { argv, redirect, inputPath, stderrToNull };
 }
 
 if (typeof module !== 'undefined' && module.exports) {

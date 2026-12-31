@@ -22,18 +22,25 @@
     onThemeChange() {},
     captureCascade() {},
     keystroke() {},
+    setSoundEnabled() {},
+    isSoundEnabled() { return false; },
+    sound() {},
   };
   // Safe default until (if) the real impl finishes constructing below.
   window.FX = NOOP;
 
   try {
     const KEY = 'bandit_fx_v1';
+    const SFX_KEY = 'bandit_sfx_v1';
     const fxStore = {
       get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
       set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* soft-fail */ } },
     };
 
-    let state = 'auto';        // 'auto' | 'on' | 'off'
+    let state = 'off';         // 'on' | 'off' (sleek default: CRT/FX opt-in via toggle)
+    let soundOn = false;       // opt-in subtle Web Audio clicks & capture chime
+    let audioCtx = null;
+    let lastKeySound = 0;
     let reducedMotion = false;
     let enabled = false;
     let canvas = null, ctx = null;
@@ -44,14 +51,9 @@
     let lastFrame = 0;
     let resizeBound = false;
 
-    function isDarkTheme() {
-      return document.documentElement.getAttribute('data-theme') !== 'light';
-    }
     function resolveEnabled() {
       if (reducedMotion) return false;
-      if (state === 'on') return true;
-      if (state === 'off') return false;
-      return isDarkTheme();
+      return state === 'on';
     }
     function cssVar(name, fallback) {
       try {
@@ -123,10 +125,9 @@
       if (!ctx) return;
       ctx.clearRect(0, 0, W, H);
       const doneSet = currentDone();
-      const teal = cssVar('--teal', '#6bb3a0');
-      const doneColor = cssVar('--done', '#7fc77f');
-      const amberDim = cssVar('--amber-dim', '#b87d28');
-      const amber = cssVar('--amber', '#f0a830');
+      const accent = cssVar('--accent', '#6e8efb');
+      const doneColor = cssVar('--ok', '#34d399');
+      const mutedDot = cssVar('--fg-3', '#71717a');
 
       for (const nd of nodes) {
         nd.x += nd.vx; nd.y += nd.vy;
@@ -143,8 +144,8 @@
           const d = Math.sqrt(dx * dx + dy * dy);
           if (d < THRESH) {
             const bothDone = doneSet.has(a.to) && doneSet.has(b.to);
-            const alpha = (1 - d / THRESH) * (bothDone ? 0.32 : 0.18);
-            ctx.strokeStyle = hexAlpha(bothDone ? doneColor : teal, alpha);
+            const alpha = (1 - d / THRESH) * (bothDone ? 0.28 : 0.14);
+            ctx.strokeStyle = hexAlpha(bothDone ? doneColor : accent, alpha);
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
@@ -160,12 +161,12 @@
           const p = 1 - (nd.pulseUntil - ts) / 900;
           ctx.beginPath();
           ctx.lineWidth = 2;
-          ctx.strokeStyle = hexAlpha(doneColor, Math.max(0, 0.6 * (1 - p)));
+          ctx.strokeStyle = hexAlpha(doneColor, Math.max(0, 0.55 * (1 - p)));
           ctx.arc(nd.x, nd.y, r + p * 20, 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.fillStyle = isNodeDone ? doneColor : amberDim;
+        ctx.fillStyle = isNodeDone ? doneColor : mutedDot;
         if (isNodeDone) { ctx.shadowColor = doneColor; ctx.shadowBlur = 8; }
         ctx.arc(nd.x, nd.y, r, 0, Math.PI * 2);
         ctx.fill();
@@ -177,7 +178,7 @@
         for (const p of particles) {
           const age = (ts - p.start) / 500;
           ctx.beginPath();
-          ctx.fillStyle = hexAlpha(amber, 0.5 * (1 - age));
+          ctx.fillStyle = hexAlpha(accent, 0.45 * (1 - age));
           ctx.arc(p.x, p.y, 2 + age * 6, 0, Math.PI * 2);
           ctx.fill();
         }
@@ -216,11 +217,52 @@
       } catch (e) {}
     }
 
+    function ensureAudio() {
+      if (audioCtx) {
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return audioCtx;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx = new AC();
+      return audioCtx;
+    }
+
+    function playTone(freq, dur, type, gainVal, delay) {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime + (delay || 0);
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type || 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal || 0.03, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
+    }
+
+    function syncSoundBtn() {
+      const sbtn = document.getElementById('sfxBtn');
+      if (!sbtn) return;
+      const active = soundOn && !reducedMotion;
+      sbtn.classList.toggle('on', active);
+      sbtn.disabled = reducedMotion;
+      sbtn.style.opacity = reducedMotion ? '.4' : '';
+      if (typeof icon === 'function') {
+        sbtn.innerHTML = icon(active ? 'volume' : 'volumeOff', 13) + '<span>sfx</span>';
+      }
+    }
+
     function applyState() {
       enabled = resolveEnabled();
       document.documentElement.classList.toggle('crt-on', enabled);
       const btn = document.getElementById('fxBtn');
       if (btn) btn.classList.toggle('on', enabled);
+      syncSoundBtn();
       if (canvas) canvas.style.visibility = enabled ? 'visible' : 'hidden';
       if (enabled) startLoop();
       else { stopLoop(); if (ctx) ctx.clearRect(0, 0, W, H); }
@@ -230,7 +272,8 @@
       init() {
         try {
           const persisted = fxStore.get(KEY);
-          state = (persisted === 'on' || persisted === 'off' || persisted === 'auto') ? persisted : 'auto';
+          state = persisted === 'on' ? 'on' : 'off';
+          soundOn = fxStore.get(SFX_KEY) === 'on';
           reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
           canvas = document.getElementById('bgfx');
@@ -303,6 +346,38 @@
           if (!enabled || rafId === null) return; // ignore when disabled or paused
           if (particles.length > 60) return;      // hard cap; unreachable in practice
           particles.push({ x: x, y: y, start: (performance.now ? performance.now() : Date.now()) });
+        } catch (e) {}
+      },
+
+      setSoundEnabled(b) {
+        try {
+          soundOn = !!b;
+          fxStore.set(SFX_KEY, soundOn ? 'on' : 'off');
+          syncSoundBtn();
+          if (soundOn && !reducedMotion) playTone(660, 0.05, 'triangle', 0.03, 0);
+        } catch (e) {}
+      },
+
+      isSoundEnabled() {
+        try { return !!(soundOn && !reducedMotion); } catch (e) { return false; }
+      },
+
+      sound(kind) {
+        try {
+          if (!soundOn || reducedMotion) return;
+          const now = Date.now();
+          if (kind === 'key') {
+            if (now - lastKeySound < 28) return;
+            lastKeySound = now;
+            playTone(1250 + Math.random() * 240, 0.02, 'triangle', 0.018, 0);
+          } else if (kind === 'err') {
+            playTone(165, 0.11, 'sawtooth', 0.03, 0);
+          } else if (kind === 'capture') {
+            playTone(523.25, 0.11, 'triangle', 0.045, 0);
+            playTone(659.25, 0.11, 'triangle', 0.045, 0.075);
+            playTone(783.99, 0.13, 'triangle', 0.045, 0.15);
+            playTone(1046.5, 0.22, 'sine', 0.05, 0.225);
+          }
         } catch (e) {}
       },
     };
