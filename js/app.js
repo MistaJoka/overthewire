@@ -104,6 +104,11 @@ function syncChromeIcons() {
     sideBtn.innerHTML = ic('panelLeft', 15);
     sideBtn.classList.toggle('on', sideCollapsed);
   }
+  const setupBtn = document.getElementById('setupBtn');
+  if (setupBtn) {
+    setupBtn.innerHTML = ic('compass', 14) + '<span>Start from 0</span>';
+    setupBtn.classList.toggle('on', view === 'setup');
+  }
   const sIco = document.getElementById('searchIco');
   if (sIco) sIco.innerHTML = ic('search', 13);
   const csIco = document.getElementById('cmdkSearchIco');
@@ -238,10 +243,10 @@ function renderSide() {
   const nextId = firstUnsolved();
   const sWrap = document.getElementById('searchWrap');
   const sInp = document.getElementById('search');
-  if (sWrap) sWrap.style.display = (view === 'drill' || view === 'vault') ? 'none' : '';
+  if (sWrap) sWrap.style.display = (view === 'drill' || view === 'vault' || view === 'setup') ? 'none' : '';
   if (sInp) sInp.placeholder = view === 'commands' ? 'Filter commands…' : 'Filter levels…';
 
-  if (view === 'levels') {
+  if (view === 'levels' || view === 'setup') {
     const ls = filteredLevels();
     nl.innerHTML = ls.length ? ls.map(l => {
       const d = done.has(l.to), act = l.to === selLevel, nx = l.to === nextId && !d;
@@ -251,8 +256,8 @@ function renderSide() {
         <span class="ltxt">${esc(l.t)}</span>${nx ? '<span class="lnext">next</span>' : ''}${hasVaultPw ? `<span class="lkey" title="Password saved in Vault">${ic('key', 12)}</span>` : ''}</button>`;
     }).join('') : '<div class="nores">No matching levels</div>';
     nl.querySelectorAll('.lrow').forEach(b => b.onclick = () => {
-      activeGame = 'bandit'; selLevel = +b.dataset.id;
-      renderGameBar(); renderSide(); renderDetail(); closeMobile();
+      activeGame = 'bandit'; view = 'levels'; selLevel = +b.dataset.id;
+      syncTabs(); syncChromeIcons(); renderGameBar(); renderSide(); renderDetail(); closeMobile();
     });
   } else if (view === 'drill') {
     nl.innerHTML = drillSideHTML();
@@ -419,6 +424,112 @@ function toolDetailHTML(t) {
     <div class="usedlab">Used in levels</div>
     <div class="usedchips">${chips || '<span class="uchip" style="cursor:default">—</span>'}</div>
   </div>`;
+}
+
+/* ---- start from zero setup view ---- */
+function setupDetailHTML() {
+  const ssh0 = 'ssh -p 2220 bandit0@bandit.labs.overthewire.org';
+  const sshCfg = [
+    'Host bandit*',
+    '  HostName bandit.labs.overthewire.org',
+    '  Port 2220',
+    '  User %n',
+  ].join('\n');
+  const openLocal = 'open ~/overthewire/bandit-walkthrough.html';
+  return `<div class="dwrap">
+    <div class="dnav">
+      <button class="dbtn" id="setupBackLevels">${ic('chevronLeft', 13)}<span>Back to Levels</span></button>
+      <span class="dcrumb">Start From Zero · Quickstart</span>
+    </div>
+    <div class="dhead"><h1 class="dh1">${ic('compass', 24)}<span>Start From Zero</span></h1></div>
+    <p class="tdesc">Everything you need to start Bandit cleanly from scratch—either offline right inside this browser or live against OverTheWire over SSH.</p>
+
+    <div class="setup-grid">
+      <div class="setup-card">
+        <h3>${ic('terminal', 16)}<span>Option A · Practice Offline (L0–12)</span></h3>
+        <p>No Terminal app, no SSH, no internet required. Uses a real in-browser shell and virtual filesystem with realistic fake passwords.</p>
+        <button class="rbtn primary" id="startOfflineBtn">${ic('play', 12)}<span>Start Level 0 in Split Mode</span></button>
+      </div>
+      <div class="setup-card live">
+        <h3>${ic('shield', 16)}<span>Option B · Play Live Server (L0–33)</span></h3>
+        <p>Connect to OverTheWire from macOS Terminal, follow the guide side-by-side, and save each captured password into your local <strong>Vault</strong>.</p>
+        <button class="rbtn" id="openVaultFromSetup">${ic('key', 12)}<span>Open Password Vault</span></button>
+      </div>
+    </div>
+
+    <div class="setup-sec">
+      <h2>${ic('terminal', 16)}<span>4-Step Live Setup (macOS Terminal)</span></h2>
+      <ol class="steps">
+        <li>
+          <div class="snote">Open <strong>Terminal</strong> on your Mac (<code>⌘Space</code> → type <code>Terminal</code> → press Return).</div>
+        </li>
+        <li>
+          <div class="snote">Connect to <strong>Level 0</strong> with SSH:</div>
+          ${cmdBoxHTML(ssh0, false)}
+        </li>
+        <li>
+          <div class="snote">If asked <code>Are you sure you want to continue connecting?</code>, type <code>yes</code> and press Return. When prompted for the password, type <code>bandit0</code> (nothing appears while typing) and press Return.</div>
+        </li>
+        <li>
+          <div class="snote">Repeat the core loop on every level: <strong>Solve</strong> → copy the 32-char password → save it in the <strong>Vault</strong> tab → run <code>exit</code> → SSH into the next <code>banditN</code> user.</div>
+        </li>
+      </ol>
+    </div>
+
+    <div class="setup-sec">
+      <h2>${ic('sparkles', 16)}<span>Optional Shortcuts (Saves Typing Every Time)</span></h2>
+      <div class="snote">Add this block to <code>~/.ssh/config</code> once, and you can connect to any level by typing just <code>ssh bandit0</code>, <code>ssh bandit1</code>, etc.:</div>
+      ${cmdBoxHTML(sshCfg, false)}
+      <div class="snote" style="margin-top:14px">Re-open this workbench anytime from your Desktop via <strong>OTW Workbench.app</strong>, or from Terminal:</div>
+      ${cmdBoxHTML(openLocal, false)}
+    </div>
+
+    <div class="setup-sec danger">
+      <h2>${ic('rotateCcw', 16)}<span>Reset Back to Zero</span></h2>
+      <p class="snote">Want a completely clean run? Pick how far back to reset:</p>
+      <div class="reset-row">
+        <button class="dbtn" id="resetProgressOnly">${ic('rotateCcw', 12)}<span>Reset Cleared Levels (keep Vault &amp; Notes)</span></button>
+        <button class="dbtn" id="resetTermHistBtn">${ic('terminal', 12)}<span>Clear Terminal History</span></button>
+        <button class="dbtn" id="resetFactoryBtn" style="color:var(--err);border-color:rgba(244,63,94,.45)">${ic('trash', 12)}<span>Full Reset to Zero (wipe all local data)</span></button>
+      </div>
+      <div class="lab-msg" id="setupResetMsg"></div>
+    </div>
+  </div>`;
+}
+
+function wireSetup(d) {
+  const msg = d.querySelector('#setupResetMsg');
+  d.querySelector('#setupBackLevels').onclick = () => setView('levels');
+  d.querySelector('#startOfflineBtn').onclick = () => {
+    selLevel = 1;
+    paneMode = 'split';
+    store.set(KEY_PANE, 'split');
+    setView('levels');
+  };
+  d.querySelector('#openVaultFromSetup').onclick = () => setView('vault');
+  d.querySelector('#resetProgressOnly').onclick = () => {
+    if (!confirm('Reset all cleared levels back to 0/33? (Your Vault passwords and Notes will be kept.)')) return;
+    done = new Set();
+    saveProgress();
+    selLevel = 1;
+    renderSide();
+    if (msg) { msg.className = 'lab-msg ok'; msg.textContent = 'Cleared levels reset to 0/33. Ready to start from Level 0.'; }
+  };
+  d.querySelector('#resetTermHistBtn').onclick = () => {
+    if (!confirm('Clear saved terminal command history for all levels?')) return;
+    store.set('bandit_termhist_v1', '{}');
+    if (msg) { msg.className = 'lab-msg ok'; msg.textContent = 'Terminal command history cleared.'; }
+  };
+  d.querySelector('#resetFactoryBtn').onclick = () => {
+    if (!confirm('Full reset to zero? This clears cleared-level marks, notes, drill stats, terminal history, and Vault passwords in this browser.')) return;
+    done = new Set(); notes = {}; vault = {}; vaultRevealed = {};
+    drillStats = { seen: 0, hit: 0, streak: 0, best: 0, labSolved: 0, bestTimeMs: null };
+    saveProgress(); store.set(KEY_NOTES, '{}'); saveVault(); saveDrillStats();
+    store.set('bandit_termhist_v1', '{}');
+    selLevel = 1;
+    renderSide();
+    if (msg) { msg.className = 'lab-msg ok'; msg.textContent = 'Full reset complete — workbench is back at a clean Level 0 start.'; }
+  };
 }
 
 /* ---- vault view ---- */
@@ -694,6 +805,10 @@ function renderDetail(pendingCmd) {
     d.innerHTML = vaultDetailHTML();
     wireVault(d);
     setTopCrumb('Bandit / <strong>Password Vault</strong>');
+  } else if (view === 'setup') {
+    d.innerHTML = setupDetailHTML();
+    wireSetup(d);
+    setTopCrumb('Workbench / <strong>Start From Zero</strong>');
   } else {
     const t = TOOLS[selTool] || TOOLS[0];
     d.innerHTML = toolDetailHTML(t);
@@ -1148,6 +1263,7 @@ function setView(v) {
   activeGame = 'bandit';
   view = v;
   syncTabs();
+  syncChromeIcons();
   renderGameBar();
   const s = document.getElementById('search');
   if (s) { s.value = ''; }
@@ -1165,6 +1281,7 @@ document.getElementById('resetBtn').onclick = () => {
 };
 document.getElementById('menuBtn').onclick = () => { document.getElementById('side').classList.toggle('open'); document.getElementById('scrim').classList.toggle('show'); };
 document.getElementById('sideToggleBtn').onclick = toggleSidebar;
+document.getElementById('setupBtn').onclick = () => setView(view === 'setup' ? 'levels' : 'setup');
 document.getElementById('scrim').onclick = closeMobile;
 document.getElementById('cmdkBtn').onclick = openCmdK;
 

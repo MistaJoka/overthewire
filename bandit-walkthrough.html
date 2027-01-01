@@ -150,6 +150,23 @@
     font-family:var(--mono);font-size:11px;font-weight:700;color:var(--ok-hi);
     background:var(--ok-soft);border:1px solid rgba(34,197,94,.38);padding:3px 9px;border-radius:99px;
   }
+  .setup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:20px}
+  .setup-card{
+    background:var(--bg-2);border:1px solid var(--border-hi);border-top:3px solid var(--accent);
+    border-radius:11px;padding:16px 18px;box-shadow:var(--elev);display:flex;flex-direction:column;gap:8px;
+  }
+  .setup-card.live{border-top-color:var(--ok)}
+  .setup-card h3{font-size:15px;font-weight:700;color:var(--fg-1);display:flex;align-items:center;gap:7px}
+  .setup-card p{font-size:13px;color:var(--fg-2);line-height:1.58}
+  .setup-card .rbtn{margin-top:auto}
+  .setup-sec{
+    background:var(--bg-2);border:1px solid var(--border-hi);border-radius:11px;
+    padding:18px 20px;margin-bottom:16px;box-shadow:var(--elev);
+  }
+  .setup-sec h2{font-size:15px;font-weight:700;color:var(--fg-1);margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .setup-sec.danger{border-left:3px solid var(--err)}
+  .reset-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  @media(max-width:760px){.setup-grid{grid-template-columns:1fr}}
   .cmdk-trigger{
     margin-left:auto;display:inline-flex;align-items:center;gap:8px;
     background:var(--bg-2);border:1px solid var(--border-hi);color:var(--fg-2);
@@ -756,6 +773,7 @@
         <button class="icon-btn" id="sideToggleBtn" title="Toggle sidebar ([)"></button>
         <div class="top-crumb" id="mtitle">Bandit</div>
         <span class="top-prog" id="topProg" title="Bandit levels cleared">0/33</span>
+        <button class="icon-btn" id="setupBtn" title="Start from zero — setup & reset"></button>
         <button class="cmdk-trigger" id="cmdkBtn" title="Open Command Palette (⌘K)">
           <span id="cmdkSearchIco"></span>
           <span class="cmdk-lbl">Jump to level, cmd, action…</span>

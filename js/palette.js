@@ -14,6 +14,7 @@ function buildPaletteItems(ctx) {
 
   // Quick workbench actions (prioritized when query matches or empty)
   items.push(
+    { id: 'act:setup',    group: 'Actions',  icon: 'compass',   title: 'Open Start-from-Zero Setup',    subtitle: 'Step-by-step quickstart, SSH config & reset', keywords: 'setup start zero quickstart ssh fresh reset', action: { type: 'view', view: 'setup' } },
     { id: 'act:split',    group: 'Actions',  icon: 'columns',   title: 'Switch to Split Workbench',     subtitle: 'Guide + live terminal side-by-side (L0–12)', keywords: 'split pane layout workbench terminal', action: { type: 'pane', mode: 'split' } },
     { id: 'act:terminal', group: 'Actions',  icon: 'terminal',  title: 'Switch to Terminal Focus',      subtitle: 'Full-width in-browser terminal (L0–12)',     keywords: 'terminal cli shell full',              action: { type: 'pane', mode: 'terminal' } },
     { id: 'act:guide',    group: 'Actions',  icon: 'book',      title: 'Switch to Guide View',          subtitle: 'Walkthrough, hints, and notes only',         keywords: 'guide walkthrough hints notes',        action: { type: 'pane', mode: 'guide' } },

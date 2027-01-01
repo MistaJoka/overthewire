@@ -1,53 +1,78 @@
-# OverTheWire — Bandit Walkthrough
+# OTW Workbench — OverTheWire Bandit
 
-An interactive, single-page walkthrough for the [OverTheWire **Bandit**](https://overthewire.org/wargames/bandit/) wargame — plus a **playable in-browser terminal** that genuinely solves levels 0–12 against a simulated filesystem. No build step, no dependencies, no network.
+An offline, zero-dependency interactive workbench for the [OverTheWire **Bandit**](https://overthewire.org/wargames/bandit/) wargame — combining guides for all 33 level transitions, a **playable in-browser terminal** (levels 0–12), a local **Password Vault**, a randomized **Hands-On Drill Lab**, and a `⌘K` Command Palette.
 
-## What's inside
+---
 
-- **Guide** for all 33 level transitions (0→1 … 32→33): objective, progressive hints, a revealable step-by-step walkthrough, the concept behind each technique, common gotchas, and per-level notes that persist.
-- **Playable terminal** on levels 0–12 (the `terminal` tab). A real command interpreter runs against a per-level virtual filesystem — pipes, quoting, and globs all work, so the actual documented solutions run verbatim:
-  - `ls cat file find grep sort uniq strings base64 tr xxd head tail wc mkdir cp mv echo` and more
-  - piping (`sort data.txt | uniq -u`), redirection (`>`, `>>`), `&&`, tab-completion, command history
-  - the level-12 decompression onion (`xxd -r` → `gunzip`/`bunzip2`/`tar` layers) peels for real
-  - a realistic permission model (other-user files give `Permission denied`; `find … 2>/dev/null` hides traversal errors)
-- **Authentic advance flow.** You capture a flag the real way — `ssh bandit1@localhost`, enter the password you found, and you're advanced in place to the next level, just like the actual game.
-- **Commands reference** tab and a **drill** (flashcard) practice mode.
-- **High-tech FX** (the `⚡ fx` toggle): CRT scanline/vignette/phosphor mode, a living generative node-mesh background that lights up green as you clear levels, and a capture cascade on solve. Respects `prefers-reduced-motion` and pauses when the tab is hidden.
+## Start From Zero (Quickstart)
 
-> **Note on passwords:** the in-browser terminal uses **realistic fake passwords**, not the real OverTheWire secrets (those rotate and shouldn't be republished). The find-it-then-use-it loop is identical to the real game; only the strings differ.
+### 1. Open the Workbench
+- **Desktop shortcut (macOS):** Double-click **OTW Workbench.app** on your Desktop, or
+- **From Terminal:**
+  ```sh
+  open ~/overthewire/bandit-walkthrough.html
+  ```
+- **Optional local server:**
+  ```sh
+  cd ~/overthewire && python3 -m http.server 8765
+  # visit http://localhost:8765/bandit-walkthrough.html
+  ```
+Everything runs 100% offline with zero build step and zero dependencies.
 
-## Running it
+### 2. Choose How to Play
+- **Option A — Practice Offline (Levels 0–12):**
+  Click **Split** on Level 0 → 1 to use the built-in shell + virtual filesystem right beside the guide. No Terminal app or internet required.
+- **Option B — Play Live on OverTheWire (Levels 0–33):**
+  1. Open **Terminal** (`⌘Space` → `Terminal`).
+  2. Connect to Level 0:
+     ```sh
+     ssh -p 2220 bandit0@bandit.labs.overthewire.org
+     ```
+  3. Type `yes` if prompted about host authenticity, then enter password `bandit0` (typing stays invisible).
+  4. Solve the level, paste your captured 32-character password into the **Vault** tab (or inline password box), run `exit`, and SSH into the next `banditN` user.
 
-It's a static page — just open it:
+*(Tip: add `Host bandit*` / `HostName bandit.labs.overthewire.org` / `Port 2220` / `User %n` to `~/.ssh/config` so you can type `ssh bandit0`, `ssh bandit1`, etc.)*
 
-```sh
-open bandit-walkthrough.html          # straight from disk (file://)
-# or serve it:
-python3 -m http.server 8765           # then visit http://localhost:8765/bandit-walkthrough.html
+### 3. Reset Back to Zero Anytime
+Click **Start from 0** in the top bar (or press `⌘K` → *Open Start-from-Zero Setup*) to:
+- **Reset Cleared Levels** (keeps Vault passwords & notes),
+- **Clear Terminal History**, or
+- **Full Reset to Zero** (wipes all local browser state).
+
+---
+
+## What's Inside
+
+- **Guide (Levels 0–33):** Objective, progressive hints, walkthrough phases (`Connect → Solve → Capture → Advance`), concepts, gotchas, inline real-password capture, and persistent per-level notes.
+- **Split Workbench + Playable Terminal (Levels 0–12):** Draggable split-pane divider, collapsible sidebar (`[`), Warp-style command blocks (hover to copy output or re-run), pipes (`|`), redirection (`>`, `>>`, `<`, `2>/dev/null`), chaining (`&&`, `;`), globs, `cut`, `help`, `man`, real `reset`, and authentic `ssh banditN@localhost` advance flow.
+- **Password Vault:** Local-only `localStorage` keyring for real OverTheWire passwords with mask/reveal, copy-pw, copy-SSH, plain-text notes import, and JSON export/import.
+- **Drill Mode:** Active-recall flashcards (0–33) plus a timed, randomized **Hands-On Lab** (0–12) that generates fresh trap filenames and flags every round.
+- **Command Palette (`⌘K`) & Opt-in FX/SFX:** Instant jump to levels, commands, vault entries, and actions; optional CRT/node-mesh FX and Web Audio SFX.
+- **Roadmap Placeholders:** Planned tabs for Levels 13–33 emulation batches and future wargames (Leviathan, Natas, Krypton).
+
+> **Note on passwords:** The in-browser training terminal uses **realistic fake passwords**, separate from your local **Vault** where you save real OverTheWire passwords.
+
+---
+
+## Project Layout
+
 ```
-
-Works from `file://`, a local server, or GitHub Pages — everything is self-contained (relative `<script>` tags, no ES modules, no fetch). Progress, notes, theme, and FX state persist via `localStorage`.
-
-## Project layout
-
-```
-bandit-walkthrough.html   markup + CSS + CRT/canvas overlay
+bandit-walkthrough.html   markup + layered high-contrast CSS tokens
 index.html                landing redirect
+js/icons.js               unified Lucide-style inline SVG icons
 js/data.js                level + command-reference content
-js/vfs.js                 per-level virtual filesystems (levels 0–12)
-js/shell.js               tokenizer, pipes/quotes/globs, command implementations
-js/term.js                terminal UI: prompt, history, tab-complete, ssh advance
-js/fx.js                  CRT mode, generative background, capture cascade
-js/app.js                 views, drill, persistence, wiring
-tests/                    Node test suite
+js/workbench.js           wargame/batch roadmap metadata + vault parsers
+js/palette.js             ⌘K command palette search & ranking
+js/vfs.js                 per-level VFS (0–12) + randomized drill generator
+js/shell.js               tokenizer, pipes/quotes/globs/redirection, commands
+js/term.js                terminal UI + Warp-style command blocks + ssh advance
+js/fx.js                  opt-in CRT/node-mesh FX + Web Audio SFX
+js/app.js                 workbench UI, split pane, setup guide, vault, drill
+tests/                    Node test suite (node:test, zero deps)
 ```
 
 ## Tests
 
-The shell interpreter and every level 0–12 solution are covered by a Node test suite (built-in `node:test`, no dependencies):
-
 ```sh
 bash tests/run.sh
 ```
-
-This runs unit tests for the tokenizer/pipes/commands/decompression **and** a golden-path acceptance suite: every documented solution for levels 0–12, fed through the interpreter, must produce the next level's password.
