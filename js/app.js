@@ -248,7 +248,7 @@ function renderSide() {
       const hasVaultPw = !!vault[l.to];
       return `<button class="lrow${d ? ' done' : ''}${act ? ' active' : ''}${nx ? ' next' : ''}" data-id="${l.to}">
         <span class="ldot"></span><span class="lnum">${String(l.to).padStart(2, '0')}</span>
-        <span class="ltxt">${esc(l.t)}</span>${hasVaultPw ? `<span class="lkey" title="Password saved in Vault">${ic('key', 12)}</span>` : ''}</button>`;
+        <span class="ltxt">${esc(l.t)}</span>${nx ? '<span class="lnext">next</span>' : ''}${hasVaultPw ? `<span class="lkey" title="Password saved in Vault">${ic('key', 12)}</span>` : ''}</button>`;
     }).join('') : '<div class="nores">No matching levels</div>';
     nl.querySelectorAll('.lrow').forEach(b => b.onclick = () => {
       activeGame = 'bandit'; selLevel = +b.dataset.id;
@@ -272,6 +272,8 @@ function renderSide() {
   }
   document.getElementById('doneN').textContent = done.size;
   document.getElementById('barFill').style.width = (done.size / LEVELS.length * 100) + '%';
+  const tp = document.getElementById('topProg');
+  if (tp) tp.textContent = done.size + '/' + LEVELS.length;
 }
 
 /* ---- detail: level ---- */
@@ -304,7 +306,7 @@ function levelDetailHTML(l) {
   const termPaneHTML = hasTerm
     ? `<div class="tpane${showTerm ? ' on' : ''}" data-pane="terminal">
         <div class="term-bar">
-          <span class="term-dots"><i></i><i></i><i></i></span>
+          <span class="term-led" title="Local session active"></span>
           <span class="tlabel" id="termUserLabel">bandit${l.from}@bandit</span>
           <button class="tbtn" id="tHelpBtn" title="List available commands">${ic('help', 12)}<span>help</span></button>
           <button class="tbtn" id="tResetBtn" title="Restore fresh filesystem">${ic('rotateCcw', 12)}<span>reset fs</span></button>
@@ -322,7 +324,7 @@ function levelDetailHTML(l) {
 
   const stepperHTML = `<div class="stepper">
     <span class="st-item"><span class="st-dot"></span>Connect</span>${ic('chevronRight', 11)}
-    <span class="st-item"><span class="st-dot"></span>Solve</span>${ic('chevronRight', 11)}
+    <span class="st-item solve"><span class="st-dot"></span>Solve</span>${ic('chevronRight', 11)}
     <span class="st-item capture"><span class="st-dot"></span>Capture</span>${ic('chevronRight', 11)}
     <span class="st-item advance"><span class="st-dot"></span>Advance</span>
   </div>`;
@@ -352,8 +354,8 @@ function levelDetailHTML(l) {
             <button class="copyall" data-cmd="${esc(script)}">${ic('copy', 12)}<span>Copy all commands</span></button>
           </div>
         </div>
-        <div class="pw-inline">
-          <span class="plab">${ic('key', 12)}<span>Real OTW Password · bandit${l.to} (local vault)</span></span>
+        <div class="pw-inline${savedPw ? ' saved' : ''}" id="inlinePwBox">
+          <span class="plab">${ic('key', 12)}<span>${savedPw ? 'Saved in Vault' : 'Real OTW Password'} · bandit${l.to}</span></span>
           <input class="pw-in" id="inlinePwInput" type="${pwShown ? 'text' : 'password'}" value="${esc(savedPw)}" placeholder="Paste captured real password for bandit${l.to}…">
           <button class="tbtn" id="inlinePwToggle">${ic(pwShown ? 'eyeOff' : 'eye', 12)}<span>${pwShown ? 'hide' : 'show'}</span></button>
           <button class="tbtn" id="inlinePwCopy">${ic('copy', 12)}<span>pw</span></button>
@@ -732,6 +734,8 @@ function wireLevel(d, l, pendingCmd) {
     pwIn.oninput = () => {
       const val = pwIn.value.trim();
       if (val) vault[l.to] = val; else delete vault[l.to];
+      const box = d.querySelector('#inlinePwBox');
+      if (box) box.classList.toggle('saved', !!val);
       saveVault(); renderSide();
     };
   }
